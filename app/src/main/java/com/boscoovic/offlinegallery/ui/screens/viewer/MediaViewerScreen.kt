@@ -850,8 +850,8 @@ fun MediaViewerScreen(
                     onClick = { viewModel.toggleMoreSheet(true) }
                 )
 
-                // Folder Jump (Arrow pointing right + folder file count when shuffle is active)
-                if (uiState.isShuffleEnabled && currentItem != null && uiState.currentFolderItemCount > 0) {
+                // Folder Jump (Arrow pointing right + folder file count only when UNIVERSAL shuffle is active)
+                if (uiState.shuffleMode == ShuffleMode.UNIVERSAL && currentItem != null && uiState.currentFolderItemCount > 0) {
                     TikTokActionButton(
                         icon = Icons.AutoMirrored.Filled.ArrowForward,
                         label = "${uiState.currentFolderItemCount}",
