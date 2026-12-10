@@ -410,13 +410,27 @@ fun MainGalleryScreen(
                 }
             }
 
-            // Right Actions: Search, Add (for albums), More options
+            // Right Actions: Search, Sort, Add (for albums), More options
+            var showSortDialog by remember { mutableStateOf(false) }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = onSearchClick) {
                     Icon(
                         imageVector = Icons.Default.Search,
                         contentDescription = "Search",
                         tint = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+
+                val isCustomSortActive = if (pagerState.currentPage == 0) {
+                    picturesState.sortOrder != MediaSortOrder.DATE_DESC
+                } else {
+                    albumsState.sortOrder != AlbumSortOrder.MOST_ITEMS
+                }
+                IconButton(onClick = { showSortDialog = true }) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Sort,
+                        contentDescription = "Sort",
+                        tint = if (isCustomSortActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
                     )
                 }
 
@@ -442,8 +456,6 @@ fun MainGalleryScreen(
                             tint = MaterialTheme.colorScheme.onSurface
                         )
                     }
-
-                    var showSortDialog by remember { mutableStateOf(false) }
 
                     DropdownMenu(
                         expanded = showMoreMenu,
@@ -475,37 +487,6 @@ fun MainGalleryScreen(
                                     showMoreMenu = false
                                     val ctx = if (picturesState.filter == MediaFilter.FAVORITES) "FAVORITES" else "ALL"
                                     onSlideshowClick(ctx)
-                                }
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Sort Pictures") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
-                                trailingIcon = {
-                                    Text(
-                                        text = picturesState.sortOrder.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showSortDialog = true
-                                }
-                            )
-                        } else {
-                            DropdownMenuItem(
-                                text = { Text("Sort Albums") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
-                                trailingIcon = {
-                                    Text(
-                                        text = albumsState.sortOrder.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showMoreMenu = false
-                                    showSortDialog = true
                                 }
                             )
                         }
@@ -808,14 +789,16 @@ private fun PicturesTabContent(
                             val groupIds = group.items.map { it.id }.toSet()
                             val isDaySelected = groupIds.isNotEmpty() && groupIds.all { uiState.selectedItemIds.contains(it) }
 
-                            item(span = { GridItemSpan(maxLineSpan) }) {
-                                StickyDateHeader(
-                                    dateMillis = group.dateMillis,
-                                    itemCount = group.items.size,
-                                    isSelectionMode = uiState.isSelectionMode,
-                                    isAllSelected = isDaySelected,
-                                    onSelectDayClick = { viewModel.toggleDaySelection(group) }
-                                )
+                            if (group.dateMillis > 0L) {
+                                item(span = { GridItemSpan(maxLineSpan) }) {
+                                    StickyDateHeader(
+                                        dateMillis = group.dateMillis,
+                                        itemCount = group.items.size,
+                                        isSelectionMode = uiState.isSelectionMode,
+                                        isAllSelected = isDaySelected,
+                                        onSelectDayClick = { viewModel.toggleDaySelection(group) }
+                                    )
+                                }
                             }
 
                             items(group.items, key = { it.id }) { item ->

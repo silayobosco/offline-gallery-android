@@ -327,6 +327,13 @@ fun AlbumDetailScreen(
                     IconButton(onClick = onSearchClick) {
                         Icon(Icons.Default.Search, contentDescription = "Search")
                     }
+                    IconButton(onClick = { showSortDialog = true }) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Sort,
+                            contentDescription = "Sort Folder",
+                            tint = if (uiState.sortOrder != MediaSortOrder.DATE_DESC) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Box {
                         IconButton(onClick = { showMenu = true }) {
                             Icon(Icons.Default.MoreVert, contentDescription = "More options")
@@ -343,23 +350,6 @@ fun AlbumDetailScreen(
                                 onClick = {
                                     showMenu = false
                                     onSlideshowClick(if (uiState.isCustom) "CUSTOM_ALBUM" else "ALBUM", uiState.albumId.toString())
-                                }
-                            )
-
-                            // Sort by
-                            DropdownMenuItem(
-                                text = { Text("Sort by") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
-                                trailingIcon = {
-                                    Text(
-                                        text = uiState.sortOrder.label,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                },
-                                onClick = {
-                                    showMenu = false
-                                    showSortDialog = true
                                 }
                             )
 

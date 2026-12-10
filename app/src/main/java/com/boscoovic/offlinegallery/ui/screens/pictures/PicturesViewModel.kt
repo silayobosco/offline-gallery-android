@@ -48,18 +48,19 @@ class PicturesViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val _filter = MutableStateFlow(MediaFilter.ALL)
-    private val _sortOrder = MutableStateFlow(MediaSortOrder.DATE_DESC)
     private val _columnCount = MutableStateFlow(settingsManager.defaultGridColumns.value)
     private val _selectedItemIds = MutableStateFlow<Set<Long>>(emptySet())
 
     val uiState: StateFlow<PicturesUiState> = combine(
         _filter.flatMapLatest { filter -> repository.getAllMedia(filter) },
         _filter,
-        _sortOrder,
+        settingsManager.sortOrderVersion,
         _columnCount,
         _selectedItemIds
-    ) { mediaList, filter, sortOrder, columns, selectedIds ->
-        val sortedList = mediaList.sortedWithOrder(sortOrder)
+    ) { mediaList, filter, _, columns, selectedIds ->
+        val sortOrder = settingsManager.getSortOrder("ALL")
+        val seed = if (sortOrder == MediaSortOrder.RANDOM) settingsManager.getRandomSeed("ALL") else 0L
+        val sortedList = mediaList.sortedWithOrder(sortOrder, seed)
         val dateGroups = groupMediaByDay(sortedList, sortOrder)
         PicturesUiState(
             filter = filter,
@@ -82,7 +83,7 @@ class PicturesViewModel @Inject constructor(
     }
 
     fun setSortOrder(order: MediaSortOrder) {
-        _sortOrder.value = order
+        settingsManager.setSortOrder("ALL", order)
     }
 
     fun setColumnCount(columns: Int) {
@@ -126,6 +127,9 @@ class PicturesViewModel @Inject constructor(
     }
 
     fun refresh() {
+        if (settingsManager.getSortOrder("ALL") == MediaSortOrder.RANDOM) {
+            settingsManager.reshuffleSeed("ALL")
+        }
         repository.notifySystemRequestCompleted()
     }
 
@@ -208,6 +212,9 @@ class PicturesViewModel @Inject constructor(
     }
 
     private fun groupMediaByDay(mediaList: List<MediaItem>, sortOrder: MediaSortOrder): List<DateGroup> {
+        if (sortOrder == MediaSortOrder.RANDOM) {
+            return if (mediaList.isEmpty()) emptyList() else listOf(DateGroup(dateMillis = 0L, items = mediaList))
+        }
         val groups = mutableMapOf<Long, MutableList<MediaItem>>()
         val cal = Calendar.getInstance()
 

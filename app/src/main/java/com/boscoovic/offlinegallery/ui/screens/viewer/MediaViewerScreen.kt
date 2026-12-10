@@ -50,6 +50,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Check
@@ -122,9 +123,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -134,6 +141,7 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.boscoovic.offlinegallery.R
 import com.boscoovic.offlinegallery.data.model.MediaItem
+import com.boscoovic.offlinegallery.data.model.MediaSortOrder
 import com.boscoovic.offlinegallery.data.model.MediaType
 import com.boscoovic.offlinegallery.ui.theme.FavoriteRed
 import kotlinx.coroutines.delay
@@ -337,12 +345,70 @@ fun MediaViewerScreen(
             }
         }
 
+        val haptic = LocalHapticFeedback.current
+        var overscrollPullPx by remember { mutableFloatStateOf(0f) }
+        val pullThresholdPx = 150f
+        val isAtLastItem = uiState.items.isNotEmpty() && pagerState.currentPage == uiState.items.lastIndex
+        val nextFolder = uiState.nextFolder
+
+        LaunchedEffect(pagerState.currentPage, uiState.items.size) {
+            if (!isAtLastItem) overscrollPullPx = 0f
+        }
+
+        val triggerJumpToNextFolder = {
+            val jumped = viewModel.jumpToNextFolder()
+            overscrollPullPx = 0f
+            if (jumped != null) {
+                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                feedbackNotice = "Opened ${jumped.name} (${jumped.itemCount})"
+                coroutineScope.launch {
+                    pagerState.scrollToPage(0)
+                }
+            }
+        }
+
+        val nextFolderNestedScroll = remember(isVertical, isAtLastItem, nextFolder, viewModel.isFolderContext) {
+            object : NestedScrollConnection {
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput && viewModel.isFolderContext && isAtLastItem && nextFolder != null) {
+                        val delta = if (isVertical) -available.y else -available.x
+                        if (delta > 0f) {
+                            val wasReady = overscrollPullPx >= pullThresholdPx
+                            overscrollPullPx = (overscrollPullPx + delta).coerceIn(0f, pullThresholdPx * 1.4f)
+                            if (!wasReady && overscrollPullPx >= pullThresholdPx) {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            }
+                            return if (isVertical) Offset(0f, available.y) else Offset(available.x, 0f)
+                        } else if (delta < 0f && overscrollPullPx > 0f) {
+                            overscrollPullPx = (overscrollPullPx + delta).coerceAtLeast(0f)
+                        }
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
+                    if (viewModel.isFolderContext && isAtLastItem && nextFolder != null && overscrollPullPx >= pullThresholdPx) {
+                        triggerJumpToNextFolder()
+                    } else {
+                        overscrollPullPx = 0f
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
         if (isVertical) {
             // Vertical Pager (TikTok style)
             VerticalPager(
                 state = pagerState,
                 key = { page -> uiState.items.getOrNull(page)?.id ?: page },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nextFolderNestedScroll)
             ) { page ->
                 renderPage(page)
             }
@@ -351,7 +417,9 @@ fun MediaViewerScreen(
             HorizontalPager(
                 state = pagerState,
                 key = { page -> uiState.items.getOrNull(page)?.id ?: page },
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier
+                    .fillMaxSize()
+                    .nestedScroll(nextFolderNestedScroll)
             ) { page ->
                 renderPage(page)
             }
@@ -520,48 +588,38 @@ fun MediaViewerScreen(
                         )
                     }
 
+                    var showSortDialog by remember { mutableStateOf(false) }
+
                     DropdownMenu(
                         expanded = showQueueMenu,
                         onDismissRequest = { showQueueMenu = false }
                     ) {
-                        // 1. Shuffle
+                        // Sort Order (persisted per Pictures / Folder context, includes Random)
                         DropdownMenuItem(
                             text = {
                                 Column {
-                                    Text("Shuffle", fontWeight = FontWeight.SemiBold)
+                                    Text("Sort by", fontWeight = FontWeight.SemiBold)
                                     Text(
-                                        text = when (uiState.shuffleMode) {
-                                            ShuffleMode.OFF -> "Off (Normal order)"
-                                            ShuffleMode.FOLDER -> "Within folder (${currentItem?.bucketName ?: "Folder"})"
-                                            ShuffleMode.UNIVERSAL -> "Universal (All media)"
-                                        },
+                                        text = uiState.sortOrder.label,
                                         style = MaterialTheme.typography.bodySmall,
-                                        color = if (uiState.shuffleMode != ShuffleMode.OFF) MaterialTheme.colorScheme.primary else Color.Gray
+                                        color = if (uiState.sortOrder != MediaSortOrder.DATE_DESC) MaterialTheme.colorScheme.primary else Color.Gray
                                     )
                                 }
                             },
                             leadingIcon = {
                                 Icon(
-                                    imageVector = when (uiState.shuffleMode) {
-                                        ShuffleMode.OFF -> Icons.Default.Shuffle
-                                        ShuffleMode.FOLDER -> Icons.Default.FolderSpecial
-                                        ShuffleMode.UNIVERSAL -> Icons.Default.Shuffle
-                                    },
+                                    imageVector = Icons.AutoMirrored.Filled.Sort,
                                     contentDescription = null,
-                                    tint = if (uiState.shuffleMode != ShuffleMode.OFF) MaterialTheme.colorScheme.primary else Color.White
+                                    tint = if (uiState.sortOrder != MediaSortOrder.DATE_DESC) MaterialTheme.colorScheme.primary else Color.White
                                 )
                             },
                             onClick = {
-                                val nextMode = viewModel.cycleShuffleMode()
-                                feedbackNotice = when (nextMode) {
-                                    ShuffleMode.OFF -> "Shuffle: Off (Normal order)"
-                                    ShuffleMode.FOLDER -> "Shuffle: Within folder (${currentItem?.bucketName ?: "Folder"})"
-                                    ShuffleMode.UNIVERSAL -> "Shuffle: Universal (All media)"
-                                }
+                                showQueueMenu = false
+                                showSortDialog = true
                             }
                         )
 
-                        // 2. When Video Ends (Repeat / Loop / Next / Stop)
+                        // 1. When Video Ends (Repeat / Loop / Next / Stop)
                         DropdownMenuItem(
                             text = {
                                 Column {
@@ -692,6 +750,46 @@ fun MediaViewerScreen(
                             onClick = {
                                 showQueueMenu = false
                                 onSlideshowClick()
+                            }
+                        )
+                    }
+
+                    if (showSortDialog) {
+                        AlertDialog(
+                            onDismissRequest = { showSortDialog = false },
+                            title = { Text("Sort Order") },
+                            text = {
+                                Column {
+                                    MediaSortOrder.values().forEach { order ->
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable {
+                                                    viewModel.setSortOrder(order)
+                                                    feedbackNotice = "Sorted: ${order.label}"
+                                                    showSortDialog = false
+                                                }
+                                                .padding(horizontal = 8.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Text(order.label, style = MaterialTheme.typography.bodyLarge)
+                                            if (uiState.sortOrder == order) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(onClick = { showSortDialog = false }) {
+                                    Text("Close")
+                                }
                             }
                         )
                     }
@@ -850,8 +948,8 @@ fun MediaViewerScreen(
                     onClick = { viewModel.toggleMoreSheet(true) }
                 )
 
-                // Folder Jump (Arrow pointing right + folder file count only when UNIVERSAL shuffle is active)
-                if (uiState.shuffleMode == ShuffleMode.UNIVERSAL && currentItem != null && uiState.currentFolderItemCount > 0) {
+                // Folder Jump (Arrow pointing right + folder file count when viewing from All Pictures)
+                if (viewModel.viewerContextType == "ALL" && currentItem != null && uiState.currentFolderItemCount > 0) {
                     TikTokActionButton(
                         icon = Icons.AutoMirrored.Filled.ArrowForward,
                         label = "${uiState.currentFolderItemCount}",
@@ -862,6 +960,79 @@ fun MediaViewerScreen(
                             }
                         }
                     )
+                }
+            }
+        }
+
+        // Next Folder Jump Pill at end of folder (bottom in Vertical mode, right side in Horizontal mode)
+        // Supports persistent overscroll pull past the last item OR direct tap
+        val pullProgress = (overscrollPullPx / pullThresholdPx).coerceIn(0f, 1f)
+        val isPullReady = overscrollPullPx >= pullThresholdPx
+        AnimatedVisibility(
+            visible = viewModel.isFolderContext && isAtLastItem && nextFolder != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = if (isVertical) {
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        bottom = when {
+                            uiState.isChromeVisible && showFilmstrip -> 148.dp
+                            uiState.isChromeVisible -> 88.dp
+                            else -> 24.dp
+                        }
+                    )
+            } else {
+                Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(end = 16.dp)
+            }
+        ) {
+            if (nextFolder != null) {
+                Surface(
+                    onClick = { triggerJumpToNextFolder() },
+                    shape = RoundedCornerShape(24.dp),
+                    color = if (isPullReady) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.78f),
+                    border = BorderStroke(
+                        width = if (isPullReady) 1.5.dp else 1.dp,
+                        color = if (isPullReady) Color.White else Color.White.copy(alpha = 0.25f + pullProgress * 0.5f)
+                    ),
+                    modifier = Modifier.graphicsLayer {
+                        val s = 1f + pullProgress * 0.08f
+                        scaleX = s
+                        scaleY = s
+                        if (isVertical) {
+                            translationY = -pullProgress * 18f
+                        } else {
+                            translationX = -pullProgress * 18f
+                        }
+                    }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (isPullReady) {
+                                "Release → ${nextFolder.name}"
+                            } else {
+                                "${nextFolder.name} (${nextFolder.itemCount})"
+                            },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Icon(
+                            imageVector = if (isVertical) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = "Next folder",
+                            tint = if (isPullReady) Color.White else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
             }
         }

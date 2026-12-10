@@ -1,4 +1,4 @@
-package com.boscoovic.offlinegallery.ui.screens.viewer
+zpackage com.boscoovic.offlinegallery.ui.screens.viewer
 
 import android.app.WallpaperManager
 import android.content.ClipData
@@ -12,6 +12,8 @@ import com.boscoovic.offlinegallery.data.model.Album
 import com.boscoovic.offlinegallery.data.model.ExifData
 import com.boscoovic.offlinegallery.data.model.MediaFilter
 import com.boscoovic.offlinegallery.data.model.MediaItem
+import com.boscoovic.offlinegallery.data.model.MediaSortOrder
+import com.boscoovic.offlinegallery.data.model.sortedWithOrder
 import com.boscoovic.offlinegallery.data.repository.MediaRepository
 import com.boscoovic.offlinegallery.data.settings.SettingsManager
 import com.boscoovic.offlinegallery.data.settings.ViewerScrollDirection
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -33,12 +36,6 @@ enum class WallpaperTarget {
     HOME,
     LOCK,
     BOTH
-}
-
-enum class ShuffleMode {
-    OFF,
-    FOLDER,
-    UNIVERSAL
 }
 
 enum class ScrollDirection {
@@ -52,15 +49,15 @@ data class MediaViewerUiState(
     val isChromeVisible: Boolean = true,
     val showDetailsSheet: Boolean = false,
     val showMoreSheet: Boolean = false,
-    val isShuffleEnabled: Boolean = false,
-    val shuffleMode: ShuffleMode = ShuffleMode.OFF,
     val currentExif: ExifData? = null,
     val allAlbums: List<Album> = emptyList(),
     val viewerScrollDirection: ViewerScrollDirection = ViewerScrollDirection.VERTICAL,
     val showDetailsBanner: Boolean = true,
     val showFilmstrip: Boolean = true,
     val hasSeenViewerOnboarding: Boolean = true,
-    val currentFolderItemCount: Int = 0
+    val currentFolderItemCount: Int = 0,
+    val sortOrder: MediaSortOrder = MediaSortOrder.DATE_DESC,
+    val nextFolder: Album? = null
 )
 
 @HiltViewModel
@@ -72,11 +69,23 @@ class MediaViewerViewModel @Inject constructor(
 ) : ViewModel() {
 
     private val initialMediaId: Long = savedStateHandle.get<String>("mediaId")?.toLongOrNull() ?: 0L
-    private val contextType: String = savedStateHandle.get<String>("contextType") ?: "ALL"
-    private val contextArg: String = savedStateHandle.get<String>("contextArg") ?: ""
+    private val _activeContextType = MutableStateFlow(savedStateHandle.get<String>("contextType") ?: "ALL")
+    private val _activeContextArg = MutableStateFlow(savedStateHandle.get<String>("contextArg") ?: "")
+
+    private val contextType: String get() = _activeContextType.value
+    private val contextArg: String get() = _activeContextArg.value
 
     val viewerContextType: String get() = contextType
     val viewerContextArg: String get() = contextArg
+    val isFolderContext: Boolean get() = contextType == "ALBUM" || contextType == "CUSTOM_ALBUM"
+
+    private val sortKey: String
+        get() = when (contextType) {
+            "ALBUM" -> "ALBUM_$contextArg"
+            "CUSTOM_ALBUM" -> "CUSTOM_ALBUM_$contextArg"
+            "FAVORITES" -> "FAVORITES"
+            else -> "ALL"
+        }
 
     private val _originalItems = MutableStateFlow<List<MediaItem>>(emptyList())
     private val _allMediaItems = MutableStateFlow<List<MediaItem>>(emptyList())
@@ -85,13 +94,6 @@ class MediaViewerViewModel @Inject constructor(
     private val _isChromeVisible = MutableStateFlow(true)
     private val _showDetailsSheet = MutableStateFlow(false)
     private val _showMoreSheet = MutableStateFlow(false)
-    private val _shuffleMode = MutableStateFlow(
-        try {
-            ShuffleMode.valueOf(settingsManager.viewerShuffleModeName.value)
-        } catch (_: Exception) {
-            ShuffleMode.OFF
-        }
-    )
     private val _currentExif = MutableStateFlow<ExifData?>(null)
     private val _allAlbums = MutableStateFlow<List<Album>>(emptyList())
     private var lastScrollDirection = ScrollDirection.FORWARD
@@ -102,20 +104,22 @@ class MediaViewerViewModel @Inject constructor(
         _isChromeVisible,
         _showDetailsSheet,
         _showMoreSheet,
-        _shuffleMode,
         _currentExif,
         _allAlbums,
         _allMediaItems,
         settingsManager.viewerScrollDirection,
         settingsManager.showDetailsBanner,
         settingsManager.showFilmstrip,
-        settingsManager.hasSeenViewerOnboarding
+        settingsManager.hasSeenViewerOnboarding,
+        settingsManager.sortOrderVersion
     ) { args: Array<Any?> ->
+        @Suppress("UNCHECKED_CAST")
         val itemsList = args[0] as List<MediaItem>
         val curIdx = args[1] as Int
-        val currentShuffleMode = args[5] as ShuffleMode
-        val allAlbumsList = args[7] as List<Album>
-        val allMediaList = args[8] as List<MediaItem>
+        @Suppress("UNCHECKED_CAST")
+        val allAlbumsList = args[6] as List<Album>
+        @Suppress("UNCHECKED_CAST")
+        val allMediaList = args[7] as List<MediaItem>
         val activeItem = itemsList.getOrNull(curIdx)
         val folderCount = if (activeItem != null) {
             val fromAll = allMediaList.count { it.bucketId == activeItem.bucketId }
@@ -123,22 +127,31 @@ class MediaViewerViewModel @Inject constructor(
             else allAlbumsList.firstOrNull { !it.isCustom && it.id == activeItem.bucketId }?.itemCount
                 ?: itemsList.count { it.bucketId == activeItem.bucketId }
         } else 0
-        @Suppress("UNCHECKED_CAST")
+        val currentSortOrder = settingsManager.getSortOrder(sortKey)
+        val nextAlbum = if (isFolderContext) {
+            val nonEmpty = allAlbumsList.filter { it.itemCount > 0 }
+            if (nonEmpty.size > 1) {
+                val curId = contextArg.toLongOrNull()
+                val curIsCustom = contextType == "CUSTOM_ALBUM"
+                val idx = nonEmpty.indexOfFirst { it.id == curId && it.isCustom == curIsCustom }
+                if (idx >= 0) nonEmpty[(idx + 1) % nonEmpty.size] else nonEmpty.firstOrNull()
+            } else null
+        } else null
         MediaViewerUiState(
             items = itemsList,
             currentIndex = curIdx,
             isChromeVisible = args[2] as Boolean,
             showDetailsSheet = args[3] as Boolean,
             showMoreSheet = args[4] as Boolean,
-            isShuffleEnabled = currentShuffleMode != ShuffleMode.OFF,
-            shuffleMode = currentShuffleMode,
-            currentExif = args[6] as ExifData?,
+            currentExif = args[5] as ExifData?,
             allAlbums = allAlbumsList,
-            viewerScrollDirection = args[9] as ViewerScrollDirection,
-            showDetailsBanner = args[10] as Boolean,
-            showFilmstrip = args[11] as Boolean,
-            hasSeenViewerOnboarding = args[12] as Boolean,
-            currentFolderItemCount = folderCount
+            viewerScrollDirection = args[8] as ViewerScrollDirection,
+            showDetailsBanner = args[9] as Boolean,
+            showFilmstrip = args[10] as Boolean,
+            hasSeenViewerOnboarding = args[11] as Boolean,
+            currentFolderItemCount = folderCount,
+            sortOrder = currentSortOrder,
+            nextFolder = nextAlbum
         )
     }.stateIn(
         scope = viewModelScope,
@@ -155,11 +168,7 @@ class MediaViewerViewModel @Inject constructor(
     private fun loadAllMedia() {
         viewModelScope.launch {
             repository.getAllMedia(MediaFilter.ALL).collect { all ->
-                val wasEmpty = _allMediaItems.value.isEmpty()
                 _allMediaItems.value = all
-                if (wasEmpty && _shuffleMode.value == ShuffleMode.UNIVERSAL && _items.value.isNotEmpty()) {
-                    applyShuffle(ShuffleMode.UNIVERSAL, currentItem)
-                }
             }
         }
     }
@@ -174,150 +183,84 @@ class MediaViewerViewModel @Inject constructor(
 
     private fun loadItems() {
         viewModelScope.launch {
-            val flow = when (contextType) {
-                "ALBUM" -> {
-                    val albumId = contextArg.toLongOrNull() ?: 0L
-                    repository.getAlbumMedia(albumId, isCustom = false)
+            var isFirstLoad = true
+            combine(_activeContextType, _activeContextArg) { type, arg ->
+                Pair(type, arg)
+            }.flatMapLatest { (type, arg) ->
+                val flow = when (type) {
+                    "ALBUM" -> {
+                        val albumId = arg.toLongOrNull() ?: 0L
+                        repository.getAlbumMedia(albumId, isCustom = false)
+                    }
+                    "CUSTOM_ALBUM" -> {
+                        val albumId = arg.toLongOrNull() ?: 0L
+                        repository.getAlbumMedia(albumId, isCustom = true)
+                    }
+                    "FAVORITES" -> repository.getAllMedia(MediaFilter.FAVORITES)
+                    "SECURE" -> repository.getSecureItems()
+                    else -> repository.getAllMedia(MediaFilter.ALL)
                 }
-                "CUSTOM_ALBUM" -> {
-                    val albumId = contextArg.toLongOrNull() ?: 0L
-                    repository.getAlbumMedia(albumId, isCustom = true)
-                }
-                "FAVORITES" -> repository.getAllMedia(MediaFilter.FAVORITES)
-                "SECURE" -> repository.getSecureItems()
-                else -> repository.getAllMedia(MediaFilter.ALL)
-            }
 
-            flow.collect { list ->
+                val key = when (type) {
+                    "ALBUM" -> "ALBUM_$arg"
+                    "CUSTOM_ALBUM" -> "CUSTOM_ALBUM_$arg"
+                    "FAVORITES" -> "FAVORITES"
+                    else -> "ALL"
+                }
+
+                combine(flow, settingsManager.sortOrderVersion) { rawList, _ ->
+                    val sortOrder = settingsManager.getSortOrder(key)
+                    val seed = if (sortOrder == MediaSortOrder.RANDOM) settingsManager.getRandomSeed(key) else 0L
+                    rawList.sortedWithOrder(sortOrder, seed)
+                }
+            }.collect { list ->
                 _originalItems.value = list
                 val curr = currentItem
-                when (_shuffleMode.value) {
-                    ShuffleMode.OFF -> {
-                        val isInitial = _items.value.isEmpty()
-                        _items.value = list
-                        if (isInitial) {
-                            val targetIndex = list.indexOfFirst { it.id == initialMediaId }
-                            if (targetIndex >= 0) {
-                                _currentIndex.value = targetIndex
-                                loadExif(list[targetIndex])
-                            } else if (list.isNotEmpty()) {
-                                _currentIndex.value = 0
-                                loadExif(list[0])
-                            }
-                        } else {
-                            val currId = curr?.id
-                            val targetIndex = if (currId != null) list.indexOfFirst { it.id == currId } else -1
-                            if (targetIndex >= 0) {
-                                _currentIndex.value = targetIndex
-                                loadExif(list[targetIndex])
-                            } else if (list.isNotEmpty()) {
-                                val oldIndex = _currentIndex.value
-                                val fallbackIndex = when (lastScrollDirection) {
-                                    ScrollDirection.FORWARD -> oldIndex.coerceIn(0, list.size - 1)
-                                    ScrollDirection.BACKWARD -> (oldIndex - 1).coerceIn(0, list.size - 1)
-                                }
-                                _currentIndex.value = fallbackIndex
-                                loadExif(list[fallbackIndex])
-                            } else {
-                                _currentIndex.value = 0
-                            }
-                        }
+                val isInitial = _items.value.isEmpty()
+                _items.value = list
+                if (isInitial) {
+                    val targetIndex = if (isFirstLoad) list.indexOfFirst { it.id == initialMediaId } else 0
+                    isFirstLoad = false
+                    if (targetIndex >= 0 && targetIndex < list.size) {
+                        _currentIndex.value = targetIndex
+                        loadExif(list[targetIndex])
+                    } else if (list.isNotEmpty()) {
+                        _currentIndex.value = 0
+                        loadExif(list[0])
                     }
-                    ShuffleMode.FOLDER, ShuffleMode.UNIVERSAL -> {
-                        if (_items.value.isEmpty()) {
-                            val anchor = list.firstOrNull { it.id == initialMediaId } ?: list.firstOrNull()
-                            applyShuffle(_shuffleMode.value, anchor)
-                        } else {
-                            val validIds = list.map { it.id }.toSet()
-                            val currentQueue = _items.value
-                            val updatedQueue = currentQueue.filter { it.id in validIds }
-                                .map { item -> list.firstOrNull { it.id == item.id } ?: item }
-                            _items.value = updatedQueue
-
-                            val currId = curr?.id
-                            val targetIndex = if (currId != null) updatedQueue.indexOfFirst { it.id == currId } else -1
-                            if (targetIndex >= 0) {
-                                _currentIndex.value = targetIndex
-                                loadExif(updatedQueue[targetIndex])
-                            } else if (updatedQueue.isNotEmpty()) {
-                                val oldIndex = _currentIndex.value
-                                val fallbackIndex = when (lastScrollDirection) {
-                                    ScrollDirection.FORWARD -> oldIndex.coerceIn(0, updatedQueue.size - 1)
-                                    ScrollDirection.BACKWARD -> (oldIndex - 1).coerceIn(0, updatedQueue.size - 1)
-                                }
-                                _currentIndex.value = fallbackIndex
-                                loadExif(updatedQueue[fallbackIndex])
-                            } else {
-                                _currentIndex.value = 0
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    fun setShuffleMode(mode: ShuffleMode) {
-        _shuffleMode.value = mode
-        settingsManager.setViewerShuffleModeName(mode.name)
-        applyShuffle(mode)
-    }
-
-    private fun applyShuffle(mode: ShuffleMode, anchorItem: MediaItem? = currentItem) {
-        val current = anchorItem
-        val original = _originalItems.value
-        val allMedia = _allMediaItems.value
-
-        when (mode) {
-            ShuffleMode.OFF -> {
-                _items.value = original
-                val targetIdx = if (current != null) original.indexOfFirst { it.id == current.id } else -1
-                if (targetIdx >= 0) {
-                    _currentIndex.value = targetIdx
-                }
-            }
-            ShuffleMode.FOLDER -> {
-                val bucketId = current?.bucketId
-                val sourceList = if (contextType == "ALBUM" || contextType == "CUSTOM_ALBUM") {
-                    original
-                } else if (bucketId != null && bucketId != 0L) {
-                    allMedia.filter { it.bucketId == bucketId }.ifEmpty { original }
-                } else if (current?.bucketName != null) {
-                    allMedia.filter { it.bucketName == current.bucketName }.ifEmpty { original }
                 } else {
-                    original
-                }
-                if (sourceList.isNotEmpty()) {
-                    val remaining = sourceList.filter { it.id != current?.id }.shuffled()
-                    val newList = if (current != null) listOf(current) + remaining else remaining
-                    _items.value = newList
-                    _currentIndex.value = 0
-                }
-            }
-            ShuffleMode.UNIVERSAL -> {
-                val sourceList = if (allMedia.isNotEmpty()) allMedia else original
-                if (sourceList.isNotEmpty()) {
-                    val remaining = sourceList.filter { it.id != current?.id }.shuffled()
-                    val newList = if (current != null) listOf(current) + remaining else remaining
-                    _items.value = newList
-                    _currentIndex.value = 0
+                    val currId = curr?.id
+                    val targetIndex = if (currId != null) list.indexOfFirst { it.id == currId } else -1
+                    if (targetIndex >= 0) {
+                        _currentIndex.value = targetIndex
+                        loadExif(list[targetIndex])
+                    } else if (list.isNotEmpty()) {
+                        val oldIndex = _currentIndex.value
+                        val fallbackIndex = when (lastScrollDirection) {
+                            ScrollDirection.FORWARD -> oldIndex.coerceIn(0, list.size - 1)
+                            ScrollDirection.BACKWARD -> (oldIndex - 1).coerceIn(0, list.size - 1)
+                        }
+                        _currentIndex.value = fallbackIndex
+                        loadExif(list[fallbackIndex])
+                    } else {
+                        _currentIndex.value = 0
+                    }
                 }
             }
         }
     }
 
-    fun cycleShuffleMode(): ShuffleMode {
-        val nextMode = when (_shuffleMode.value) {
-            ShuffleMode.OFF -> ShuffleMode.FOLDER
-            ShuffleMode.FOLDER -> ShuffleMode.UNIVERSAL
-            ShuffleMode.UNIVERSAL -> ShuffleMode.OFF
-        }
-        setShuffleMode(nextMode)
-        return nextMode
+    fun setSortOrder(order: MediaSortOrder) {
+        settingsManager.setSortOrder(sortKey, order)
     }
 
-    fun toggleShuffle() {
-        cycleShuffleMode()
+    fun jumpToNextFolder(): Album? {
+        val next = uiState.value.nextFolder ?: return null
+        _items.value = emptyList()
+        _currentIndex.value = 0
+        _activeContextType.value = if (next.isCustom) "CUSTOM_ALBUM" else "ALBUM"
+        _activeContextArg.value = next.id.toString()
+        return next
     }
 
     fun onPageChanged(index: Int) {

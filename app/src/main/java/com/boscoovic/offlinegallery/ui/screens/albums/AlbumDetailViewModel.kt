@@ -11,6 +11,7 @@ import com.boscoovic.offlinegallery.data.model.MediaSortOrder
 import com.boscoovic.offlinegallery.data.model.MediaType
 import com.boscoovic.offlinegallery.data.model.sortedWithOrder
 import com.boscoovic.offlinegallery.data.repository.MediaRepository
+import com.boscoovic.offlinegallery.data.settings.SettingsManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,6 +49,7 @@ data class AlbumDetailUiState(
 @HiltViewModel
 class AlbumDetailViewModel @Inject constructor(
     private val repository: MediaRepository,
+    private val settingsManager: SettingsManager,
     @ApplicationContext private val context: Context,
     savedStateHandle: SavedStateHandle
 ) : ViewModel() {
@@ -61,7 +63,9 @@ class AlbumDetailViewModel @Inject constructor(
     private val _isCurrentCustom = MutableStateFlow(initialIsCustom)
     private val _isSidebarVisible = MutableStateFlow(true)
     private val _selectedItemIds = MutableStateFlow<Set<Long>>(emptySet())
-    private val _sortOrder = MutableStateFlow(MediaSortOrder.DATE_DESC)
+
+    private fun sortKey(albumId: Long, isCustom: Boolean): String =
+        if (isCustom) "CUSTOM_ALBUM_$albumId" else "ALBUM_$albumId"
 
     val uiState: StateFlow<AlbumDetailUiState> = combine(
         _currentAlbumId,
@@ -71,18 +75,21 @@ class AlbumDetailViewModel @Inject constructor(
     ) { albumId, albumName, isCustom, sidebarVisible ->
         Tuple4(albumId, albumName, isCustom, sidebarVisible)
     }.flatMapLatest { tuple ->
+        val key = sortKey(tuple.v1, tuple.v3)
         combine(
             repository.getAlbumMedia(tuple.v1, tuple.v3),
             repository.getAlbums(),
             _selectedItemIds,
-            _sortOrder
-        ) { mediaList, albums, selectedIds, sortOrder ->
+            settingsManager.sortOrderVersion
+        ) { mediaList, albums, selectedIds, _ ->
+            val sortOrder = settingsManager.getSortOrder(key)
+            val seed = if (sortOrder == MediaSortOrder.RANDOM) settingsManager.getRandomSeed(key) else 0L
             AlbumDetailUiState(
                 albumId = tuple.v1,
                 albumName = tuple.v2,
                 isCustom = tuple.v3,
                 isSidebarVisible = tuple.v4,
-                items = mediaList.sortedWithOrder(sortOrder),
+                items = mediaList.sortedWithOrder(sortOrder, seed),
                 allAlbums = albums,
                 sortOrder = sortOrder,
                 isSelectionMode = selectedIds.isNotEmpty(),
@@ -112,7 +119,8 @@ class AlbumDetailViewModel @Inject constructor(
     }
 
     fun setSortOrder(order: MediaSortOrder) {
-        _sortOrder.value = order
+        val key = sortKey(_currentAlbumId.value, _isCurrentCustom.value)
+        settingsManager.setSortOrder(key, order)
     }
 
     fun toggleItemSelection(mediaId: Long) {

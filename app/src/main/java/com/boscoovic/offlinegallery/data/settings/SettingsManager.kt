@@ -1,6 +1,7 @@
 package com.boscoovic.offlinegallery.data.settings
 
 import android.content.Context
+import com.boscoovic.offlinegallery.data.model.MediaSortOrder
 import com.boscoovic.offlinegallery.data.repository.MediaRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
@@ -81,8 +82,8 @@ class SettingsManager @Inject constructor(
     private val _showFilmstrip = MutableStateFlow(prefs.getBoolean(KEY_SHOW_FILMSTRIP, true))
     val showFilmstrip: StateFlow<Boolean> = _showFilmstrip.asStateFlow()
 
-    private val _viewerShuffleModeName = MutableStateFlow(prefs.getString(KEY_VIEWER_SHUFFLE_MODE, "OFF") ?: "OFF")
-    val viewerShuffleModeName: StateFlow<String> = _viewerShuffleModeName.asStateFlow()
+    private val _sortOrderVersion = MutableStateFlow(0L)
+    val sortOrderVersion: StateFlow<Long> = _sortOrderVersion.asStateFlow()
 
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
@@ -135,9 +136,39 @@ class SettingsManager @Inject constructor(
         prefs.edit().putBoolean(KEY_SHOW_FILMSTRIP, enabled).apply()
     }
 
-    fun setViewerShuffleModeName(modeName: String) {
-        _viewerShuffleModeName.value = modeName
-        prefs.edit().putString(KEY_VIEWER_SHUFFLE_MODE, modeName).apply()
+    fun getSortOrder(contextKey: String): MediaSortOrder {
+        val raw = prefs.getString("${KEY_SORT_ORDER_PREFIX}$contextKey", MediaSortOrder.DATE_DESC.name)
+        return try {
+            MediaSortOrder.valueOf(raw ?: MediaSortOrder.DATE_DESC.name)
+        } catch (_: Exception) {
+            MediaSortOrder.DATE_DESC
+        }
+    }
+
+    fun setSortOrder(contextKey: String, order: MediaSortOrder) {
+        val editor = prefs.edit().putString("${KEY_SORT_ORDER_PREFIX}$contextKey", order.name)
+        if (order == MediaSortOrder.RANDOM) {
+            val seed = System.nanoTime() xor System.currentTimeMillis()
+            editor.putLong("${KEY_SORT_SEED_PREFIX}$contextKey", seed)
+        }
+        editor.apply()
+        _sortOrderVersion.value = _sortOrderVersion.value + 1L
+    }
+
+    fun getRandomSeed(contextKey: String): Long {
+        val key = "${KEY_SORT_SEED_PREFIX}$contextKey"
+        val existing = prefs.getLong(key, 0L)
+        if (existing != 0L) return existing
+        val created = System.nanoTime() xor System.currentTimeMillis()
+        prefs.edit().putLong(key, created).apply()
+        return created
+    }
+
+    fun reshuffleSeed(contextKey: String): Long {
+        val seed = System.nanoTime() xor System.currentTimeMillis()
+        prefs.edit().putLong("${KEY_SORT_SEED_PREFIX}$contextKey", seed).apply()
+        _sortOrderVersion.value = _sortOrderVersion.value + 1L
+        return seed
     }
 
     suspend fun getCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
@@ -175,7 +206,8 @@ class SettingsManager @Inject constructor(
         private const val KEY_SCROLL_DIRECTION = "pref_viewer_scroll_direction"
         private const val KEY_VIEWER_ONBOARDING_SEEN = "pref_viewer_onboarding_seen"
         private const val KEY_SHOW_FILMSTRIP = "pref_show_filmstrip"
-        private const val KEY_VIEWER_SHUFFLE_MODE = "pref_viewer_shuffle_mode"
+        private const val KEY_SORT_ORDER_PREFIX = "pref_sort_order_"
+        private const val KEY_SORT_SEED_PREFIX = "pref_sort_seed_"
     }
 }
 
