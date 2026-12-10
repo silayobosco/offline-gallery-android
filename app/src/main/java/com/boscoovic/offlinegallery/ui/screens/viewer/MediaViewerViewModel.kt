@@ -59,7 +59,8 @@ data class MediaViewerUiState(
     val viewerScrollDirection: ViewerScrollDirection = ViewerScrollDirection.VERTICAL,
     val showDetailsBanner: Boolean = true,
     val showFilmstrip: Boolean = true,
-    val hasSeenViewerOnboarding: Boolean = true
+    val hasSeenViewerOnboarding: Boolean = true,
+    val currentFolderItemCount: Int = 0
 )
 
 @HiltViewModel
@@ -84,7 +85,13 @@ class MediaViewerViewModel @Inject constructor(
     private val _isChromeVisible = MutableStateFlow(true)
     private val _showDetailsSheet = MutableStateFlow(false)
     private val _showMoreSheet = MutableStateFlow(false)
-    private val _shuffleMode = MutableStateFlow(ShuffleMode.OFF)
+    private val _shuffleMode = MutableStateFlow(
+        try {
+            ShuffleMode.valueOf(settingsManager.viewerShuffleModeName.value)
+        } catch (_: Exception) {
+            ShuffleMode.OFF
+        }
+    )
     private val _currentExif = MutableStateFlow<ExifData?>(null)
     private val _allAlbums = MutableStateFlow<List<Album>>(emptyList())
     private var lastScrollDirection = ScrollDirection.FORWARD
@@ -98,27 +105,40 @@ class MediaViewerViewModel @Inject constructor(
         _shuffleMode,
         _currentExif,
         _allAlbums,
+        _allMediaItems,
         settingsManager.viewerScrollDirection,
         settingsManager.showDetailsBanner,
         settingsManager.showFilmstrip,
         settingsManager.hasSeenViewerOnboarding
     ) { args: Array<Any?> ->
+        val itemsList = args[0] as List<MediaItem>
+        val curIdx = args[1] as Int
         val currentShuffleMode = args[5] as ShuffleMode
+        val allAlbumsList = args[7] as List<Album>
+        val allMediaList = args[8] as List<MediaItem>
+        val activeItem = itemsList.getOrNull(curIdx)
+        val folderCount = if (activeItem != null) {
+            val fromAll = allMediaList.count { it.bucketId == activeItem.bucketId }
+            if (fromAll > 0) fromAll
+            else allAlbumsList.firstOrNull { !it.isCustom && it.id == activeItem.bucketId }?.itemCount
+                ?: itemsList.count { it.bucketId == activeItem.bucketId }
+        } else 0
         @Suppress("UNCHECKED_CAST")
         MediaViewerUiState(
-            items = args[0] as List<MediaItem>,
-            currentIndex = args[1] as Int,
+            items = itemsList,
+            currentIndex = curIdx,
             isChromeVisible = args[2] as Boolean,
             showDetailsSheet = args[3] as Boolean,
             showMoreSheet = args[4] as Boolean,
             isShuffleEnabled = currentShuffleMode != ShuffleMode.OFF,
             shuffleMode = currentShuffleMode,
             currentExif = args[6] as ExifData?,
-            allAlbums = args[7] as List<Album>,
-            viewerScrollDirection = args[8] as ViewerScrollDirection,
-            showDetailsBanner = args[9] as Boolean,
-            showFilmstrip = args[10] as Boolean,
-            hasSeenViewerOnboarding = args[11] as Boolean
+            allAlbums = allAlbumsList,
+            viewerScrollDirection = args[9] as ViewerScrollDirection,
+            showDetailsBanner = args[10] as Boolean,
+            showFilmstrip = args[11] as Boolean,
+            hasSeenViewerOnboarding = args[12] as Boolean,
+            currentFolderItemCount = folderCount
         )
     }.stateIn(
         scope = viewModelScope,
@@ -134,8 +154,12 @@ class MediaViewerViewModel @Inject constructor(
 
     private fun loadAllMedia() {
         viewModelScope.launch {
-            repository.getAllMedia(MediaFilter.ALL).collect {
-                _allMediaItems.value = it
+            repository.getAllMedia(MediaFilter.ALL).collect { all ->
+                val wasEmpty = _allMediaItems.value.isEmpty()
+                _allMediaItems.value = all
+                if (wasEmpty && _shuffleMode.value == ShuffleMode.UNIVERSAL && _items.value.isNotEmpty()) {
+                    applyShuffle(ShuffleMode.UNIVERSAL, currentItem)
+                }
             }
         }
     }
@@ -201,7 +225,8 @@ class MediaViewerViewModel @Inject constructor(
                     }
                     ShuffleMode.FOLDER, ShuffleMode.UNIVERSAL -> {
                         if (_items.value.isEmpty()) {
-                            applyShuffle(_shuffleMode.value)
+                            val anchor = list.firstOrNull { it.id == initialMediaId } ?: list.firstOrNull()
+                            applyShuffle(_shuffleMode.value, anchor)
                         } else {
                             val validIds = list.map { it.id }.toSet()
                             val currentQueue = _items.value
@@ -234,11 +259,12 @@ class MediaViewerViewModel @Inject constructor(
 
     fun setShuffleMode(mode: ShuffleMode) {
         _shuffleMode.value = mode
+        settingsManager.setViewerShuffleModeName(mode.name)
         applyShuffle(mode)
     }
 
-    private fun applyShuffle(mode: ShuffleMode) {
-        val current = currentItem
+    private fun applyShuffle(mode: ShuffleMode, anchorItem: MediaItem? = currentItem) {
+        val current = anchorItem
         val original = _originalItems.value
         val allMedia = _allMediaItems.value
 

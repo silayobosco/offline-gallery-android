@@ -125,6 +125,10 @@ class PicturesViewModel @Inject constructor(
         _selectedItemIds.value = emptySet()
     }
 
+    fun refresh() {
+        repository.notifySystemRequestCompleted()
+    }
+
     fun deleteSelected(allItems: List<MediaItem>) {
         val selectedIds = _selectedItemIds.value
         val itemsToDelete = allItems.filter { selectedIds.contains(it.id) }

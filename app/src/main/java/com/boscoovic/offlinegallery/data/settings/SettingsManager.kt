@@ -81,6 +81,9 @@ class SettingsManager @Inject constructor(
     private val _showFilmstrip = MutableStateFlow(prefs.getBoolean(KEY_SHOW_FILMSTRIP, true))
     val showFilmstrip: StateFlow<Boolean> = _showFilmstrip.asStateFlow()
 
+    private val _viewerShuffleModeName = MutableStateFlow(prefs.getString(KEY_VIEWER_SHUFFLE_MODE, "OFF") ?: "OFF")
+    val viewerShuffleModeName: StateFlow<String> = _viewerShuffleModeName.asStateFlow()
+
     fun setThemeMode(mode: ThemeMode) {
         _themeMode.value = mode
         prefs.edit().putString(KEY_THEME_MODE, mode.name).apply()
@@ -132,6 +135,11 @@ class SettingsManager @Inject constructor(
         prefs.edit().putBoolean(KEY_SHOW_FILMSTRIP, enabled).apply()
     }
 
+    fun setViewerShuffleModeName(modeName: String) {
+        _viewerShuffleModeName.value = modeName
+        prefs.edit().putString(KEY_VIEWER_SHUFFLE_MODE, modeName).apply()
+    }
+
     suspend fun getCacheSizeBytes(): Long = withContext(Dispatchers.IO) {
         var size = 0L
         fun calc(file: File) {
@@ -167,6 +175,7 @@ class SettingsManager @Inject constructor(
         private const val KEY_SCROLL_DIRECTION = "pref_viewer_scroll_direction"
         private const val KEY_VIEWER_ONBOARDING_SEEN = "pref_viewer_onboarding_seen"
         private const val KEY_SHOW_FILMSTRIP = "pref_show_filmstrip"
+        private const val KEY_VIEWER_SHUFFLE_MODE = "pref_viewer_shuffle_mode"
     }
 }
 

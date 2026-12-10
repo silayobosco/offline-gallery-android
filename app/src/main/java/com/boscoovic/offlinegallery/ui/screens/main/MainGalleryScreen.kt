@@ -52,17 +52,28 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircleOutline
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SelectAll
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -70,8 +81,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -111,6 +124,7 @@ import com.boscoovic.offlinegallery.ui.components.MoveToAlbumDialog
 import com.boscoovic.offlinegallery.ui.components.SelectionActionBar
 import com.boscoovic.offlinegallery.ui.components.StickyDateHeader
 import com.boscoovic.offlinegallery.ui.components.dragSelectGrid
+import com.boscoovic.offlinegallery.ui.screens.albums.AlbumSortOrder
 import com.boscoovic.offlinegallery.ui.screens.albums.AlbumsUiState
 import com.boscoovic.offlinegallery.ui.screens.albums.AlbumsViewModel
 import com.boscoovic.offlinegallery.ui.screens.pictures.PicturesUiState
@@ -133,6 +147,7 @@ fun MainGalleryScreen(
     onSecureFolderClick: () -> Unit,
     onRecycleBinClick: () -> Unit,
     onSearchClick: () -> Unit,
+    onSlideshowClick: (contextType: String) -> Unit = {},
     onSettingsClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -268,7 +283,13 @@ fun MainGalleryScreen(
                             }
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                coroutineScope.launch { pagerState.animateScrollToPage(0) }
+                                coroutineScope.launch {
+                                    if (pagerState.currentPage == 0) {
+                                        picturesGridState.animateScrollToItem(0)
+                                    } else {
+                                        pagerState.animateScrollToPage(0)
+                                    }
+                                }
                             }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -321,7 +342,13 @@ fun MainGalleryScreen(
                             }
                             .clip(RoundedCornerShape(12.dp))
                             .clickable {
-                                coroutineScope.launch { pagerState.animateScrollToPage(1) }
+                                coroutineScope.launch {
+                                    if (pagerState.currentPage == 1) {
+                                        albumsGridState.animateScrollToItem(0)
+                                    } else {
+                                        pagerState.animateScrollToPage(1)
+                                    }
+                                }
                             }
                             .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -422,21 +449,66 @@ fun MainGalleryScreen(
                         expanded = showMoreMenu,
                         onDismissRequest = { showMoreMenu = false }
                     ) {
-                        DropdownMenuItem(
-                            text = { Text("Sort by") },
-                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
-                            trailingIcon = {
-                                Text(
-                                    text = picturesState.sortOrder.label,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            },
-                            onClick = {
-                                showMoreMenu = false
-                                showSortDialog = true
-                            }
-                        )
+                        if (pagerState.currentPage == 0) {
+                            val allVisibleItems = picturesState.dateGroups.flatMap { it.items }
+                            DropdownMenuItem(
+                                text = { Text(if (picturesState.isSelectionMode) "Select All" else "Select Items") },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = if (picturesState.isSelectionMode) Icons.Default.SelectAll else Icons.Default.CheckCircleOutline,
+                                        contentDescription = null
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    if (picturesState.isSelectionMode) {
+                                        picturesViewModel.selectAll(allVisibleItems)
+                                    } else {
+                                        allVisibleItems.firstOrNull()?.let { picturesViewModel.toggleItemSelection(it.id) }
+                                    }
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Start Slideshow") },
+                                leadingIcon = { Icon(Icons.Default.Slideshow, contentDescription = null) },
+                                onClick = {
+                                    showMoreMenu = false
+                                    val ctx = if (picturesState.filter == MediaFilter.FAVORITES) "FAVORITES" else "ALL"
+                                    onSlideshowClick(ctx)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Sort Pictures") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                trailingIcon = {
+                                    Text(
+                                        text = picturesState.sortOrder.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSortDialog = true
+                                }
+                            )
+                        } else {
+                            DropdownMenuItem(
+                                text = { Text("Sort Albums") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null) },
+                                trailingIcon = {
+                                    Text(
+                                        text = albumsState.sortOrder.label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                },
+                                onClick = {
+                                    showMoreMenu = false
+                                    showSortDialog = true
+                                }
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Stories") },
                             leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
@@ -483,29 +555,55 @@ fun MainGalleryScreen(
                     if (showSortDialog) {
                         AlertDialog(
                             onDismissRequest = { showSortDialog = false },
-                            title = { Text("Sort Pictures") },
+                            title = { Text(if (pagerState.currentPage == 0) "Sort Pictures" else "Sort Albums") },
                             text = {
                                 Column {
-                                    MediaSortOrder.values().forEach { order ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .clickable {
-                                                    picturesViewModel.setSortOrder(order)
-                                                    showSortDialog = false
+                                    if (pagerState.currentPage == 0) {
+                                        MediaSortOrder.values().forEach { order ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        picturesViewModel.setSortOrder(order)
+                                                        showSortDialog = false
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(order.label, style = MaterialTheme.typography.bodyLarge)
+                                                if (picturesState.sortOrder == order) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
                                                 }
-                                                .padding(horizontal = 8.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Text(order.label, style = MaterialTheme.typography.bodyLarge)
-                                            if (picturesState.sortOrder == order) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Check,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary
-                                                )
+                                            }
+                                        }
+                                    } else {
+                                        AlbumSortOrder.values().forEach { order ->
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .clickable {
+                                                        albumsViewModel.setSortOrder(order)
+                                                        showSortDialog = false
+                                                    }
+                                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Text(order.label, style = MaterialTheme.typography.bodyLarge)
+                                                if (albumsState.sortOrder == order) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Check,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -525,6 +623,7 @@ fun MainGalleryScreen(
         // Pager holding Pictures content (Page 0) and Albums content (Page 1)
         HorizontalPager(
             state = pagerState,
+            userScrollEnabled = !picturesState.isSelectionMode,
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
@@ -553,6 +652,7 @@ fun MainGalleryScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun PicturesTabContent(
     viewModel: PicturesViewModel,
@@ -562,7 +662,9 @@ private fun PicturesTabContent(
     onMediaClick: (MediaItem) -> Unit
 ) {
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var showMoveDialog by remember { mutableStateOf(false) }
+    var isRefreshing by remember { mutableStateOf(false) }
 
     val allItems = remember(uiState.dateGroups) {
         uiState.dateGroups.flatMap { it.items }
@@ -643,7 +745,7 @@ private fun PicturesTabContent(
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator()
                 }
-            } else if (uiState.totalCount == 0) {
+            } else if (allItems.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(
@@ -654,15 +756,39 @@ private fun PicturesTabContent(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = stringResource(R.string.no_media),
+                            text = if (uiState.filter == MediaFilter.ALL) {
+                                stringResource(R.string.no_media)
+                            } else {
+                                "No ${uiState.filter.name.lowercase()} found"
+                            },
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                        if (uiState.filter != MediaFilter.ALL) {
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Button(onClick = { viewModel.setFilter(MediaFilter.ALL) }) {
+                                Text("Show All")
+                            }
+                        }
                     }
                 }
             } else {
                 val orderedIds = remember(allItems) { allItems.map { it.id } }
-                Box(modifier = Modifier.fillMaxSize()) {
+                val showBackToTop by remember {
+                    derivedStateOf { gridState.firstVisibleItemIndex > 12 && !uiState.isSelectionMode }
+                }
+                PullToRefreshBox(
+                    isRefreshing = isRefreshing,
+                    onRefresh = {
+                        isRefreshing = true
+                        viewModel.refresh()
+                        coroutineScope.launch {
+                            kotlinx.coroutines.delay(500L)
+                            isRefreshing = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                ) {
                     LazyVerticalGrid(
                         state = gridState,
                         columns = GridCells.Fixed(uiState.columnCount),
@@ -721,6 +847,44 @@ private fun PicturesTabContent(
                             if (millis != null && millis > 0L) dateFormatter.format(Date(millis)) else ""
                         }
                     )
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showBackToTop,
+                        enter = fadeIn() + slideInVertically { it },
+                        exit = fadeOut() + slideOutVertically { it },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 16.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                coroutineScope.launch { gridState.animateScrollToItem(0) }
+                            },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            tonalElevation = 4.dp,
+                            shadowElevation = 4.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.KeyboardArrowUp,
+                                    contentDescription = "Back to top",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Top",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -812,7 +976,7 @@ private fun AlbumsTabContent(
                                 icon = Icons.Default.AutoAwesome,
                                 iconTint = MaterialTheme.colorScheme.primary,
                                 title = stringResource(R.string.stories),
-                                count = 0,
+                                count = uiState.storiesCount,
                                 onClick = onStoriesClick,
                                 modifier = Modifier.weight(1f)
                             )
@@ -968,6 +1132,23 @@ private fun AlbumCard(
                     modifier = Modifier.size(48.dp),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+            if (album.isCustom) {
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                ) {
+                    Text(
+                        text = "Custom",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    )
+                }
             }
         }
         Spacer(modifier = Modifier.height(6.dp))

@@ -48,6 +48,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.DriveFileMove
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -144,6 +145,7 @@ fun MediaViewerScreen(
     onBack: () -> Unit,
     onEditClick: (Long) -> Unit,
     onSlideshowClick: () -> Unit,
+    onOpenFolder: (bucketId: Long, bucketName: String) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -847,6 +849,20 @@ fun MediaViewerScreen(
                     iconTint = Color.White,
                     onClick = { viewModel.toggleMoreSheet(true) }
                 )
+
+                // Folder Jump (Arrow pointing right + folder file count when shuffle is active)
+                if (uiState.isShuffleEnabled && currentItem != null && uiState.currentFolderItemCount > 0) {
+                    TikTokActionButton(
+                        icon = Icons.AutoMirrored.Filled.ArrowForward,
+                        label = "${uiState.currentFolderItemCount}",
+                        iconTint = Color.White,
+                        onClick = {
+                            currentItem?.let { item ->
+                                onOpenFolder(item.bucketId, item.bucketName)
+                            }
+                        }
+                    )
+                }
             }
         }
 

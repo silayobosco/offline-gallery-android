@@ -71,6 +71,9 @@ fun GalleryNavGraph(
                 onSearchClick = {
                     navController.navigate(Screen.Search.route)
                 },
+                onSlideshowClick = { contextType ->
+                    navController.navigate(Screen.Slideshow.createRoute(contextType, ""))
+                },
                 onSettingsClick = {
                     navController.navigate(Screen.Settings.route)
                 }
@@ -166,6 +169,15 @@ fun GalleryNavGraph(
                             Screen.Slideshow.createRoute(
                                 contextType = viewModel.viewerContextType,
                                 contextArg = viewModel.viewerContextArg
+                            )
+                        )
+                    },
+                    onOpenFolder = { bucketId, bucketName ->
+                        navController.navigate(
+                            Screen.AlbumDetail.createRoute(
+                                albumId = bucketId,
+                                albumName = bucketName,
+                                isCustom = false
                             )
                         )
                     }
